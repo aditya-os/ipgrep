@@ -119,6 +119,82 @@ class IpGrepFunctionalTests(unittest.TestCase):
             "2:dst=10.1.2.3 owner=db\n",
         )
 
+
+    def test_invert_match_prints_only_lines_with_nonmatching_ips(self):
+        result = self.run_ipgrep(
+            "-v",
+            "-n", "10.0.0.0/8",
+            input_text="src=10.1.2.3 dst=192.168.1.10\n"
+                       "src=172.16.0.4 dst=192.168.1.11\n"
+                       "src=172.16.0.5 dst=10.2.3.4\n"
+                       "status=ok\n",
+        )
+
+        self.assert_success(result)
+        self.assertEqual(
+            result.stdout,
+            "2:src=172.16.0.4 dst=192.168.1.11\n",
+        )
+
+    def test_invert_match_works_with_filter_file(self):
+        result = self.run_ipgrep(
+            "--invert-match",
+            "-nf", str(FIXTURES / "network-filters.txt"),
+            input_text="src=192.168.1.10 owner=api\n"
+                       "dst=172.16.0.4 owner=cache\n",
+        )
+
+        self.assert_success(result)
+        self.assertEqual(result.stdout, "2:dst=172.16.0.4 owner=cache\n")
+
+    def test_invert_match_matches_list_trie_and_radix_modes(self):
+        args = (
+            "-v",
+            "-n", "10.0.0.0/8,192.168.1.0/24",
+        )
+        input_text = (
+            "src=10.1.2.3 dst=192.168.1.10\n"
+            "src=172.16.0.4 dst=172.16.0.5\n"
+            "status=ok\n"
+        )
+
+        list_result = self.run_ipgrep(*args, input_text=input_text)
+        trie_result = self.run_ipgrep(
+            *args, input_text=input_text, env={"IPGREP_USE_TRIE": "1"}
+        )
+        radix_result = self.run_ipgrep(
+            *args, input_text=input_text, env={"IPGREP_USE_RADIX": "1"}
+        )
+
+        self.assert_success(list_result)
+        self.assert_success(trie_result)
+        self.assert_success(radix_result)
+        self.assertEqual(list_result.stdout,
+                         "2:src=172.16.0.4 dst=172.16.0.5\n")
+        self.assertEqual(trie_result.stdout, list_result.stdout)
+        self.assertEqual(radix_result.stdout, list_result.stdout)
+
+    def test_invert_match_requires_network_filter(self):
+        result = self.run_ipgrep(
+            "-v",
+            input_text="src=172.16.0.4\n",
+        )
+
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("requires -n or -nf", result.stderr)
+
+    def test_invert_match_is_incompatible_with_subnet_mode(self):
+        result = self.run_ipgrep(
+            "-v",
+            "-s", "10.0.0.0/8",
+            input_text="route 10.0.0.0/8\n",
+        )
+
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("incompatible with -s", result.stderr)
+
     def test_inline_network_filter(self):
         result = self.run_ipgrep(
             "-n", "10.0.0.0/8",
