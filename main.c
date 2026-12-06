@@ -103,7 +103,7 @@ static void print_unmatched_cidr(const ip_cidr_t *cidr)
 static void print_usage(const char *program)
 {
     dprintf(STDERR_FILENO,
-            "Usage: %s [--print-line] [-f <input-file>] [-n <ip-or-cidr>[,<ip-or-cidr>...] | "
+            "Usage: %s [--print-line] [-v|--invert-match] [-f <input-file>] [-n <ip-or-cidr>[,<ip-or-cidr>...] | "
             "-nf <cidr-file> | -s <cidr>[,<cidr>...]]\n",
             program);
 }
@@ -156,6 +156,7 @@ typedef struct {
     bool *subnet_matched;
     bool subnet_filter_enabled;
     bool print_line;
+    bool invert_match;
 } match_context_t;
 
 static bool process_detected_match(const match_context_t *context,
@@ -174,6 +175,11 @@ static bool process_detected_match(const match_context_t *context,
             return true;
         }
         return false;
+    }
+
+    if (context->invert_match) {
+        /* Inverted matching is evaluated at line level by the caller. */
+        return address_matches(context->address_store, match);
     }
 
     if (context->address_filter_enabled &&
@@ -310,6 +316,7 @@ int main(int argc, char *argv[])
     bool has_network_filter;
     bool has_subnet_filter;
     bool print_line = false;
+    bool invert_match = false;
     int use_radix = env_flag_enabled("IPGREP_USE_RADIX");
     int use_trie = env_flag_enabled("IPGREP_USE_TRIE");
     int close_input = 0;
@@ -325,6 +332,7 @@ int main(int argc, char *argv[])
     size_t position = 1;
     size_t line_length = 0;
     bool line_has_match = false;
+    bool line_has_ip = false;
     bool line_too_long = false;
 
     if (!ip_cidr_store_init(&store,
@@ -338,6 +346,9 @@ int main(int argc, char *argv[])
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--print-line") == 0) {
             print_line = true;
+        } else if (strcmp(argv[i], "-v") == 0 ||
+                   strcmp(argv[i], "--invert-match") == 0) {
+            invert_match = true;
         } else if (strcmp(argv[i], "-f") == 0 && i + 1 < argc) {
             input_file = argv[++i];
         } else if (strcmp(argv[i], "-n") == 0 && i + 1 < argc) {
@@ -363,6 +374,18 @@ int main(int argc, char *argv[])
 
     has_network_filter = network_input != NULL || network_file != NULL;
     has_subnet_filter = subnet_input != NULL;
+
+    if (invert_match && (!has_network_filter || has_subnet_filter)) {
+        dprintf(STDERR_FILENO,
+                "-v/--invert-match requires -n or -nf and is incompatible with -s\n");
+        print_usage(argv[0]);
+        ip_cidr_store_free(&store);
+        return 1;
+    }
+
+    if (invert_match) {
+        print_line = true;
+    }
 
     if (has_network_filter &&
         !initialize_network_filter(argv[0], network_input, network_file,
@@ -399,6 +422,7 @@ int main(int argc, char *argv[])
         .subnet_matched = subnet_matched,
         .subnet_filter_enabled = has_subnet_filter,
         .print_line = print_line,
+        .invert_match = invert_match,
     };
 
     ip_matcher_init(&matcher);
@@ -425,6 +449,7 @@ int main(int argc, char *argv[])
             }
 
             if (ip_matcher_feed(&matcher, buf[i])) {
+                line_has_ip = true;
                 if (process_detected_match(&match_context,
                                            ip_matcher_get_match(&matcher),
                                            line,
@@ -434,7 +459,11 @@ int main(int argc, char *argv[])
             }
 
             if (buf[i] == '\n') {
-                if (print_line && line_has_match) {
+                bool print_current_line = invert_match
+                    ? line_has_ip && !line_has_match
+                    : line_has_match;
+
+                if (print_line && print_current_line) {
                     print_input_line(line_buffer, line_length, line,
                                      has_subnet_filter);
                 }
@@ -443,6 +472,7 @@ int main(int argc, char *argv[])
                     line_length = 0;
                     line_buffer[0] = '\0';
                     line_has_match = false;
+                    line_has_ip = false;
                 }
 
                 line++;
@@ -481,6 +511,7 @@ int main(int argc, char *argv[])
     }
 
     if (ip_matcher_flush(&matcher)) {
+        line_has_ip = true;
         if (process_detected_match(&match_context,
                                    ip_matcher_get_match(&matcher),
                                    line,
@@ -489,9 +520,15 @@ int main(int argc, char *argv[])
         }
     }
 
-    if (print_line && line_has_match) {
-        print_input_line(line_buffer, line_length, line,
-                         has_subnet_filter);
+    {
+        bool print_current_line = invert_match
+            ? line_has_ip && !line_has_match
+            : line_has_match;
+
+        if (print_line && print_current_line) {
+            print_input_line(line_buffer, line_length, line,
+                             has_subnet_filter);
+        }
     }
 
     if (has_subnet_filter) {

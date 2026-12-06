@@ -33,7 +33,7 @@ This creates the `ipgrep` executable.
 ## Usage
 
 ```sh
-./ipgrep [--print-line] [-f <input-file>] [-n <ip-or-cidr>[,<ip-or-cidr>...] | -nf <cidr-file> | -s <cidr>[,<cidr>...]]
+./ipgrep [--print-line] [-v|--invert-match] [-f <input-file>] [-n <ip-or-cidr>[,<ip-or-cidr>...] | -nf <cidr-file> | -s <cidr>[,<cidr>...]]
 ```
 
 If `-f` is omitted, input is read from standard input. `-f -` is also
@@ -44,6 +44,34 @@ Use `--print-line` to print the complete input line containing a match rather
 than the detected IP/CIDR. Matching lines are printed once, even if a line
 contains multiple matching addresses. Lines are limited to 4096 bytes in this
 mode. The option works with unfiltered input, `-n`, `-nf`, and `-s`.
+
+Use `-v` or `--invert-match` with `-n` or `-nf` to print complete lines that
+contain at least one valid IPv4 address, but contain no address belonging to
+the configured network filter. Inverted matching is line-oriented and implies
+`--print-line`. Lines without any detected IPv4 address are not printed, and a
+line is excluded if even one of its detected addresses matches the filter.
+The option is mutually exclusive with `-s` and cannot be used without `-n` or
+`-nf`.
+
+For example, with this input:
+
+```text
+src=10.1.2.3 dst=192.168.1.10
+src=172.16.0.4 dst=192.168.1.11
+status=ok
+```
+
+this command:
+
+```sh
+./ipgrep -v -n 10.0.0.0/8 -f traffic.log
+```
+
+prints:
+
+```text
+2:src=172.16.0.4 dst=192.168.1.11
+```
 
 For ordinary matching, line output is written as:
 
